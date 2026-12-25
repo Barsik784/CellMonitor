@@ -73,6 +73,21 @@ class MapController(private val ctx: Context) {
     /** Нажатие на карту: координаты ближайшей метки или null, если рядом меток нет. */
     var onPick: ((LatLong?) -> Unit)? = null
 
+    private val searchLayers = ArrayList<Layer>()
+
+    /** Все результаты поиска разом; пустой список убирает их с карты. */
+    fun showSearch(points: List<Pair<Double, Double>>, color: Int) {
+        val layers = view.layerManager.layers
+        for (l in searchLayers) layers.remove(l)
+        searchLayers.clear()
+        if (points.isNotEmpty()) {
+            val bmp = marker(rgb(color), (18 * density).toInt(), "circle")
+            for (p in points) searchLayers.add(Marker(LatLong(p.first, p.second), bmp, 0, 0))
+            for (l in searchLayers) layers.add(l)
+        }
+        view.layerManager.redrawLayers()
+    }
+
     private val tapLayer = object : Layer() {
         override fun draw(boundingBox: BoundingBox?, zoomLevel: Byte, canvas: org.mapsforge.core.graphics.Canvas?, topLeftPoint: org.mapsforge.core.model.Point?) {}
 
@@ -82,7 +97,7 @@ class MapController(private val ctx: Context) {
             var best: LatLong? = null
             var bestD = 28.0 * density
             for (layer in view.layerManager.layers) {
-                if (layer !is Marker || layer === gpsMarker || layer === estMarker || layer === focusMarker) continue
+                if (layer !is Marker || layer in searchLayers || layer === gpsMarker || layer === estMarker || layer === focusMarker) continue
                 val d = projection.toPixels(layer.latLong)?.distance(tap) ?: continue
                 if (d < bestD) { bestD = d; best = layer.latLong }
             }
@@ -122,8 +137,46 @@ class MapController(private val ctx: Context) {
                     path.close()
                     c.drawPath(path, p)
                 }
+                "triangle" -> {
+                    val path = Path()
+                    path.moveTo(half, inset)
+                    path.lineTo(s - inset, s - inset)
+                    path.lineTo(inset, s - inset)
+                    path.close()
+                    c.drawPath(path, p)
+                }
+                "star" -> {
+                    val path = Path()
+                    for (i in 0 until 10) {
+                        val r = (if (i % 2 == 0) half else half * 0.48f) - inset * 0.6f
+                        val a = Math.PI * i / 5 - Math.PI / 2
+                        val x = half + r * kotlin.math.cos(a).toFloat()
+                        val y = half + r * kotlin.math.sin(a).toFloat()
+                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    path.close()
+                    c.drawPath(path, p)
+                }
                 else -> c.drawCircle(half, half, half - inset, p)
             }
+        }
+
+        if (shape == "snowflake") {
+            p.strokeCap = APaint.Cap.ROUND
+            // сначала белая обводка, поверх неё цвет
+            for ((paint, width) in listOf(Color.WHITE to s * 0.22f, color to s * 0.11f)) {
+                p.color = paint
+                p.strokeWidth = width
+                for (i in 0 until 6) {
+                    c.save()
+                    c.rotate(i * 60f, half, half)
+                    c.drawLine(half, half, half, s * 0.1f, p)
+                    c.drawLine(half, s * 0.28f, half - s * 0.12f, s * 0.16f, p)
+                    c.drawLine(half, s * 0.28f, half + s * 0.12f, s * 0.16f, p)
+                    c.restore()
+                }
+            }
+            return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(ctx.resources, bmp))
         }
 
         p.color = Color.WHITE

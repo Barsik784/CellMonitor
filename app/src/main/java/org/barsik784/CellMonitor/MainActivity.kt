@@ -111,7 +111,11 @@ private val BLE_PERMS = arrayOf(
     Manifest.permission.ACCESS_FINE_LOCATION
 )
 
-private val SHAPES = listOf("circle" to tr(R.string.s_krug), "square" to tr(R.string.s_kvadrat), "diamond" to tr(R.string.s_romb), "ring" to tr(R.string.s_koltso))
+// вместо названий сами символы; \uFE0E не даёт системе заменить их цветными эмодзи
+private val SHAPES = listOf(
+    "circle" to "●", "square" to "■", "diamond" to "◆", "ring" to "◎",
+    "triangle" to "▲", "star" to "★\uFE0E", "snowflake" to "❄\uFE0E"
+)
 
 private val COUNTRIES = listOf(
     tr(R.string.s_latviya) to "europe/latvia",
@@ -361,6 +365,8 @@ fun MainScreen(onSetup: () -> Unit, onSettings: () -> Unit) {
         onDispose { controller.onPick = null }
     }
 
+    var searchMark by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+
     var showMenu by remember { mutableStateOf(false) }
     var openCells by remember { mutableStateOf(false) }
     var openWifi by remember { mutableStateOf(false) }
@@ -398,7 +404,7 @@ fun MainScreen(onSetup: () -> Unit, onSettings: () -> Unit) {
         AndroidView(
             factory = { controller.view },
             modifier = Modifier.fillMaxSize(),
-            update = { controller.render(tracks, learning, est, gps, opts, selected?.let { it.latitude to it.longitude } ?: focusMark) }
+            update = { controller.render(tracks, learning, est, gps, opts, selected?.let { it.latitude to it.longitude } ?: searchMark ?: focusMark) }
         )
 
         MarkerBubble(controller, selected) { selected = null }
@@ -408,14 +414,15 @@ fun MainScreen(onSetup: () -> Unit, onSettings: () -> Unit) {
             cells = seen.size, ble = if (bleOn) ble.size else -1, wifi = if (wifiOn) wifi.size else -1,
             warning = spoofWarning(est, gps), message = msg,
             modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(8.dp),
-            near = { gps?.let { LatLong(it.lat, it.lon) } ?: controller.view.model.mapViewPosition.center }
+            near = { gps?.let { LatLong(it.lat, it.lon) } ?: controller.view.model.mapViewPosition.center },
+            onResults = { list -> controller.showSearch(list.map { it.lat to it.lon }, opts.colors.focus) }
         ) { item ->
-            if (item.id.startsWith("map:")) {
-                selected = null
-                AppState.focus.value = item.lat to item.lon
-            } else {
+            selected = null
+            searchMark = null
+            if (item != null) {
                 controller.focusOn(item.lat, item.lon)
-                selected = LatLong(item.lat, item.lon)
+                if (item.id.startsWith("map:")) searchMark = item.lat to item.lon
+                else selected = LatLong(item.lat, item.lon)
             }
         }
 
@@ -841,18 +848,18 @@ private fun NetSection(
                     steps = 5
                 )
                 Text(tr(R.string.s_stil_metok))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     SHAPES.forEach { (id, label) ->
                         if (id == shape) {
                             Button(
                                 onClick = { onShape(id) }, modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp)
-                            ) { Text(label, maxLines = 1) }
+                                contentPadding = PaddingValues(0.dp)
+                            ) { Text(label, maxLines = 1, fontSize = 18.sp) }
                         } else {
                             OutlinedButton(
                                 onClick = { onShape(id) }, modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp)
-                            ) { Text(label, maxLines = 1) }
+                                contentPadding = PaddingValues(0.dp)
+                            ) { Text(label, maxLines = 1, fontSize = 18.sp) }
                         }
                     }
                 }

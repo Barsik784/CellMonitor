@@ -29,10 +29,6 @@
     <string name="s_neskolko_naborov_sohranyayutsya_odnim">Несколько наборов сохраняются одним ZIP-архивом. В файлах могут быть твои координаты и названия сетей: делись ими осторожно.</string>
     <string name="s_sohranit_v_fayl">Сохранить в файл</string>
     <string name="s_nazad">Назад</string>
-    <string name="s_krug">Круг</string>
-    <string name="s_kvadrat">Квадрат</string>
-    <string name="s_romb">Ромб</string>
-    <string name="s_koltso">Кольцо</string>
     <string name="s_latviya">Латвия</string>
     <string name="s_litva">Литва</string>
     <string name="s_estoniya">Эстония</string>
