@@ -1,0 +1,476 @@
+package org.barsik784.CellMonitor
+
+import android.content.Context
+import android.graphics.Bitmap as ABitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint as APaint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.drawable.BitmapDrawable
+import org.mapsforge.core.graphics.Bitmap as MBitmap
+import org.mapsforge.core.graphics.Style
+import org.mapsforge.core.model.BoundingBox
+import org.mapsforge.core.model.LatLong
+import org.mapsforge.map.android.graphics.AndroidGraphicFactory
+import org.mapsforge.map.android.util.AndroidUtil
+import org.mapsforge.map.android.view.MapView
+import org.mapsforge.map.layer.Layer
+import org.mapsforge.map.layer.cache.TileCache
+import org.mapsforge.map.layer.overlay.Circle
+import org.mapsforge.map.layer.overlay.Marker
+import org.mapsforge.map.layer.renderer.TileRendererLayer
+import org.mapsforge.map.reader.MapFile
+import org.mapsforge.map.rendertheme.InternalRenderTheme
+import org.mapsforge.map.rendertheme.XmlRenderTheme
+import java.io.File
+
+/**
+ * Слои карты по группам, снизу вверх: подложка, статические метки (вышки из базы, Wi-Fi, BLE),
+ * цепочка вышек, живые метки (GPS, позиция по источникам, выбранная точка).
+ * Каждая группа пересобирается только когда изменилось её содержимое (по подписи), при этом новые
+ * слои добавляются раньше, чем удаляются старые: пустого кадра, то есть мерцания, нет.
+ * Живые метки двигаются на месте, без пересоздания.
+ */
+class MapController(private val ctx: Context) {
+
+    val view = MapView(ctx)
+    private var tileCache: TileCache? = null
+    private var baseLayer: TileRendererLayer? = null
+    private var centered = false
+
+    private val density = ctx.resources.displayMetrics.density
+
+    private var styleKey = ""
+    private var levelBitmaps: List<MBitmap> = emptyList()   // 0 зелёный (сейчас) … 3 красный (старая)
+    private lateinit var bmLearn: MBitmap
+    private lateinit var bmBle: MBitmap
+    private lateinit var bmWifi: MBitmap
+    private lateinit var bmCellAll: MBitmap
+    private lateinit var bmGps: MBitmap
+    private lateinit var bmEst: MBitmap
+    private lateinit var bmFocus: MBitmap
+
+    private val staticLayers = ArrayList<Layer>()
+    private val cellLayers = ArrayList<Layer>()
+    private var staticSig = ""
+    private var cellSig = ""
+
+    private var gpsMarker: Marker? = null
+    private var estMarker: Marker? = null
+    private var estCircle: Circle? = null
+    private var focusMarker: Marker? = null
+    private var liveStyle = ""
+
+    private class Args(
+        val tracks: List<TrackPoint>, val learning: List<LearnPoint>, val est: Estimate?,
+        val gps: GpsFix?, val opts: MapOptions, val focus: Pair<Double, Double>?
+    )
+
+    private var last: Args? = null
+
+    /** Нажатие на карту: координаты ближайшей метки или null, если рядом меток нет. */
+    var onPick: ((LatLong?) -> Unit)? = null
+
+    private val tapLayer = object : Layer() {
+        override fun draw(boundingBox: BoundingBox?, zoomLevel: Byte, canvas: org.mapsforge.core.graphics.Canvas?, topLeftPoint: org.mapsforge.core.model.Point?) {}
+
+        override fun onTap(tapLatLong: LatLong?, layerXY: org.mapsforge.core.model.Point?, tapXY: org.mapsforge.core.model.Point?): Boolean {
+            val projection = view.mapViewProjection
+            val tap = projection.toPixels(tapLatLong ?: return false) ?: return false
+            var best: LatLong? = null
+            var bestD = 28.0 * density
+            for (layer in view.layerManager.layers) {
+                if (layer !is Marker || layer === gpsMarker || layer === estMarker || layer === focusMarker) continue
+                val d = projection.toPixels(layer.latLong)?.distance(tap) ?: continue
+                if (d < bestD) { bestD = d; best = layer.latLong }
+            }
+            view.post { onPick?.invoke(best) }
+            return true
+        }
+    }
+
+    init {
+        view.isClickable = true
+        view.mapScaleBar.isVisible = true
+        view.setBuiltInZoomControls(true)
+        view.setZoomLevelMin(4.toByte())
+        view.setZoomLevelMax(18.toByte())
+        view.setCenter(LatLong(56.9496, 24.1052))
+        view.setZoomLevel(10.toByte())
+        view.layerManager.layers.add(tapLayer)
+    }
+
+    /** Метка заданного цвета, размера (px) и формы: circle, square, diamond, ring. */
+    private fun marker(color: Int, size: Int, shape: String): MBitmap {
+        val s = size.coerceAtLeast(8)
+        val bmp = ABitmap.createBitmap(s, s, ABitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = APaint(APaint.ANTI_ALIAS_FLAG)
+        val half = s / 2f
+
+        fun shapeAt(inset: Float) {
+            when (shape) {
+                "square" -> c.drawRect(inset, inset, s - inset, s - inset, p)
+                "diamond" -> {
+                    val path = Path()
+                    path.moveTo(half, inset)
+                    path.lineTo(s - inset, half)
+                    path.lineTo(half, s - inset)
+                    path.lineTo(inset, half)
+                    path.close()
+                    c.drawPath(path, p)
+                }
+                else -> c.drawCircle(half, half, half - inset, p)
+            }
+        }
+
+        p.color = Color.WHITE
+        shapeAt(0f)
+        p.color = color
+        shapeAt(maxOf(2f, s * 0.12f))
+        if (shape == "ring") {
+            p.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+            c.drawCircle(half, half, half * 0.35f, p)
+        }
+        return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(ctx.resources, bmp))
+    }
+
+    private fun rgb(v: Int) = (0xFF shl 24) or (v and 0xFFFFFF)
+
+    private fun ensureStyle(o: MapOptions) {
+        val c = o.colors
+        val key = "${o.cellSize}/${o.cellShape}/${o.bleSize}/${o.bleShape}/${o.wifiSize}/${o.wifiShape}/$c"
+        if (key == styleKey) return
+        styleKey = key
+        val cs = (o.cellSize * density).toInt()
+        levelBitmaps = listOf(
+            marker(rgb(c.cell0), (cs * 1.2f).toInt(), o.cellShape),
+            marker(rgb(c.cell1), cs, o.cellShape),
+            marker(rgb(c.cell2), cs, o.cellShape),
+            marker(rgb(c.cell3), cs, o.cellShape)
+        )
+        bmLearn = marker(rgb(c.learn), (cs * 1.5f).toInt(), o.cellShape)
+        bmCellAll = marker(rgb(c.cellAll), (cs * 0.7f).toInt(), o.cellShape)
+        bmBle = marker(rgb(c.ble), (o.bleSize * density).toInt(), o.bleShape)
+        bmWifi = marker(rgb(c.wifi), (o.wifiSize * density).toInt(), o.wifiShape)
+        bmGps = marker(rgb(c.gps), (20 * density).toInt(), "circle")
+        bmEst = marker(rgb(c.est), (22 * density).toInt(), "circle")
+        bmFocus = marker(rgb(c.focus), (34 * density).toInt(), "ring")
+    }
+
+    /**
+     * Тёмный стиль в Mapsforge называется MOTORIDER_DARK, но в разных версиях он лежит в разных классах
+     * (MapsforgeThemes или InternalRenderTheme). Ищем по имени, чтобы не зависеть от версии.
+     */
+    private fun findDarkTheme(): Pair<String, XmlRenderTheme>? {
+        val classes = listOf(
+            "org.mapsforge.map.rendertheme.internal.MapsforgeThemes",
+            "org.mapsforge.map.android.rendertheme.MapsforgeThemes",
+            "org.mapsforge.map.rendertheme.InternalRenderTheme"
+        )
+        for (cn in classes) {
+            try {
+                val constants = Class.forName(cn).enumConstants ?: continue
+                for (c in constants) {
+                    if ((c as Enum<*>).name == "MOTORIDER_DARK" && c is XmlRenderTheme) {
+                        return (cn.substringAfterLast('.') + ".MOTORIDER_DARK") to c
+                    }
+                }
+            } catch (e: Exception) { }
+        }
+        return null
+    }
+
+    fun loadMap(file: File, dark: Boolean = false) {
+        if (!file.exists()) return
+        try {
+            baseLayer?.let { view.layerManager.layers.remove(it) }
+            tileCache?.destroy()
+            val cache = AndroidUtil.createTileCache(
+                ctx, if (dark) "tiles-dark" else "tiles", view.model.displayModel.tileSize, 1f,
+                view.model.frameBufferModel.overdrawFactor
+            )
+            tileCache = cache
+            val layer = TileRendererLayer(
+                cache, MapFile(file), view.model.mapViewPosition, AndroidGraphicFactory.INSTANCE
+            )
+            var info = tr(R.string.s_svetlyy_stil_po_umolchaniyu)
+            val theme: XmlRenderTheme = if (dark) {
+                val found = findDarkTheme()
+                if (found != null) {
+                    info = tr(R.string.s_temnyy_stil_mapsforge_1, found.first)
+                    found.second
+                } else {
+                    info = tr(R.string.s_temnyy_stil_ne_nayden)
+                    InternalRenderTheme.DEFAULT
+                }
+            } else {
+                InternalRenderTheme.DEFAULT
+            }
+            AppState.mapThemeInfo.value = info
+            layer.setXmlRenderTheme(theme)
+            view.layerManager.layers.add(0, layer)
+            baseLayer = layer
+            view.layerManager.redrawLayers()
+        } catch (e: Exception) {
+            AppState.message.value = tr(R.string.s_ne_udalos_otkryt_kartu, e.message)
+        }
+    }
+
+    // ───────── отрисовка
+
+    fun render(
+        tracks: List<TrackPoint>, learning: List<LearnPoint>, est: Estimate?, gps: GpsFix?,
+        opts: MapOptions, focus: Pair<Double, Double>? = null
+    ) {
+        val a = Args(tracks, learning, est, gps, opts, focus)
+        last = a
+        draw(a)
+    }
+
+    /** Вызывать по таймеру: подхватывает сдвиг и масштаб карты и новые метки. Если ничего не изменилось, ничего не делает. */
+    fun refreshIfMoved() {
+        val a = last ?: return
+        draw(a)
+    }
+
+    private fun circle(pos: LatLong, radiusM: Float, rgbc: Int, fillA: Int, strokeA: Int): Circle {
+        val r = (rgbc shr 16) and 0xFF
+        val g = (rgbc shr 8) and 0xFF
+        val b = rgbc and 0xFF
+        val fill = AndroidGraphicFactory.INSTANCE.createPaint()
+        fill.setColor(Color.argb(fillA, r, g, b))
+        fill.setStyle(Style.FILL)
+        val stroke = AndroidGraphicFactory.INSTANCE.createPaint()
+        stroke.setColor(Color.argb(strokeA, r, g, b))
+        stroke.setStyle(Style.STROKE)
+        stroke.setStrokeWidth(2f)
+        return Circle(pos, radiusM, fill, stroke)
+    }
+
+    private fun addGroups(
+        out: ArrayList<Layer>, groups: List<BlePoint>, bmp: MBitmap, radiusM: Double, rgbc: Int, circles: Boolean
+    ) {
+        if (circles) {
+            for (g in groups) out.add(circle(LatLong(g.lat, g.lon), radiusM.toFloat(), rgbc, 35, 150))
+        }
+        for (g in groups) out.add(Marker(LatLong(g.lat, g.lon), bmp, 0, 0))
+    }
+
+    /** Статические метки: вышки из базы и выученные, Wi-Fi, BLE. Только видимая область и только крупный масштаб. */
+    private fun buildStatic(out: ArrayList<Layer>, bb: BoundingBox?, zoom: Int, opts: MapOptions) {
+        if (bb == null) return
+        if (opts.cellMap && zoom >= CELL_MIN_ZOOM) {
+            val db = CellDb.get(ctx).towersIn(
+                bb.minLatitude, bb.maxLatitude, bb.minLongitude, bb.maxLongitude, CELL_LIMIT
+            )
+            for (p in db) out.add(Marker(LatLong(p.first, p.second), bmCellAll, 0, 0))
+            val local = UnknownStore.markers(bb.minLatitude, bb.maxLatitude, bb.minLongitude, bb.maxLongitude)
+            for (p in local) out.add(Marker(LatLong(p.first, p.second), bmCellAll, 0, 0))
+        }
+        if (zoom >= MARKER_MIN_ZOOM) {
+            if (opts.bleMap) {
+                val g = BleStore.markers(bb.minLatitude, bb.maxLatitude, bb.minLongitude, bb.maxLongitude, MARKER_LIMIT)
+                addGroups(
+                    out, g, bmBle, Estimator.BLE_R, opts.colors.ble,
+                    opts.bleRadius && zoom >= CIRCLE_MIN_ZOOM && g.size <= CIRCLE_LIMIT
+                )
+            }
+            if (opts.wifiMap) {
+                val g = WifiStore.markers(bb.minLatitude, bb.maxLatitude, bb.minLongitude, bb.maxLongitude, MARKER_LIMIT)
+                addGroups(
+                    out, g, bmWifi, Estimator.WIFI_R, opts.colors.wifi,
+                    opts.wifiRadius && zoom >= CIRCLE_MIN_ZOOM && g.size <= CIRCLE_LIMIT
+                )
+            }
+        }
+    }
+
+    /** Сначала добавляем новые слои на своё место, потом удаляем старые: между ними нет пустого кадра. */
+    private fun replaceGroup(old: ArrayList<Layer>, fresh: List<Layer>, start: Int) {
+        val layers = view.layerManager.layers
+        var pos = start
+        for (l in fresh) {
+            layers.add(pos, l)
+            pos++
+        }
+        for (l in old) layers.remove(l)
+        old.clear()
+        old.addAll(fresh)
+    }
+
+    private fun draw(a: Args) {
+        ensureStyle(a.opts)
+        val opts = a.opts
+        var changed = false
+        val offset = if (baseLayer != null) 1 else 0
+
+        val bb: BoundingBox? = try { view.boundingBox } catch (e: Exception) { null }
+        val zoom = view.model.mapViewPosition.zoomLevel.toInt()
+
+        // 1. статические метки
+        val bbKey = if (bb == null) "" else "${bb.minLatitude},${bb.maxLatitude},${bb.minLongitude},${bb.maxLongitude}"
+        val sSig = "${Edits.version}|$bbKey|$zoom|${BleStore.version()},${WifiStore.version()},${AppState.dbRows.value}," +
+            "${UnknownStore.count()}|${opts.cellMap}${opts.bleMap}${opts.wifiMap}${opts.bleRadius}${opts.wifiRadius}|$styleKey"
+        if (sSig != staticSig) {
+            staticSig = sSig
+            val fresh = ArrayList<Layer>()
+            buildStatic(fresh, bb, zoom, opts)
+            replaceGroup(staticLayers, fresh, offset)
+            changed = true
+        }
+
+        // 2. цепочка вышек и «учащиеся» вышки
+        val cSig = buildString {
+            for (t in a.tracks) append(t.key).append(':').append(t.level).append(';')
+            for (l in a.learning) append(l.lat).append(',').append(l.lon).append(';')
+            append('|').append(opts.cellMap).append('|').append(styleKey)
+        }
+        if (cSig != cellSig) {
+            cellSig = cSig
+            val fresh = ArrayList<Layer>()
+            if (opts.cellMap) {
+                for (l in a.learning) fresh.add(Marker(LatLong(l.lat, l.lon), bmLearn, 0, 0))
+                for (t in a.tracks.asReversed()) {
+                    fresh.add(Marker(LatLong(t.lat, t.lon), levelBitmaps[t.level.coerceIn(0, 3)], 0, 0))
+                }
+            }
+            replaceGroup(cellLayers, fresh, offset + staticLayers.size)
+            changed = true
+        }
+
+        // 3. живые метки: двигаем на месте
+        if (updateLive(a)) changed = true
+
+        if (!centered) {
+            val target = when {
+                a.est != null -> LatLong(a.est.lat, a.est.lon)
+                a.gps != null -> LatLong(a.gps.lat, a.gps.lon)
+                a.tracks.isNotEmpty() -> LatLong(a.tracks[0].lat, a.tracks[0].lon)
+                a.learning.isNotEmpty() -> LatLong(a.learning[0].lat, a.learning[0].lon)
+                else -> null
+            }
+            if (target != null) {
+                view.setCenter(target)
+                view.setZoomLevel(14.toByte())
+                centered = true
+                changed = true
+            }
+        }
+        if (changed) view.layerManager.redrawLayers()
+    }
+
+    private fun updateLive(a: Args): Boolean {
+        var changed = false
+        val layers = view.layerManager.layers
+
+        if (liveStyle != styleKey) {      // стиль или цвета изменились: пересоздаём
+            gpsMarker?.let { layers.remove(it) }
+            estMarker?.let { layers.remove(it) }
+            estCircle?.let { layers.remove(it) }
+            focusMarker?.let { layers.remove(it) }
+            gpsMarker = null
+            estMarker = null
+            estCircle = null
+            focusMarker = null
+            liveStyle = styleKey
+            changed = true
+        }
+
+        val est = a.est
+        if (est != null) {
+            val pos = LatLong(est.lat, est.lon)
+            val c = estCircle
+            if (c == null) {
+                val ring = circle(pos, est.radius.toFloat(), a.opts.colors.est, 60, 200)
+                val m = Marker(pos, bmEst, 0, 0)
+                layers.add(ring)
+                layers.add(m)
+                estCircle = ring
+                estMarker = m
+                gpsMarker?.let { layers.remove(it); layers.add(it) }   // GPS остаётся сверху
+                changed = true
+            } else {
+                val old = c.position
+                val r = est.radius.toFloat()
+                if (old.latitude != pos.latitude || old.longitude != pos.longitude || c.radius != r) {
+                    c.setLatLong(pos)
+                    c.radius = r
+                    estMarker?.latLong = pos
+                    changed = true
+                }
+            }
+        } else if (estCircle != null) {
+            estCircle?.let { layers.remove(it) }
+            estMarker?.let { layers.remove(it) }
+            estCircle = null
+            estMarker = null
+            changed = true
+        }
+
+        val focus = a.focus
+        if (focus != null) {
+            val pos = LatLong(focus.first, focus.second)
+            val m = focusMarker
+            if (m == null) {
+                val nm = Marker(pos, bmFocus, 0, 0)
+                layers.add(nm)
+                focusMarker = nm
+                changed = true
+            } else if (m.latLong.latitude != pos.latitude || m.latLong.longitude != pos.longitude) {
+                m.latLong = pos
+                changed = true
+            }
+        } else if (focusMarker != null) {
+            focusMarker?.let { layers.remove(it) }
+            focusMarker = null
+            changed = true
+        }
+
+        val gps = a.gps
+        if (gps != null) {
+            val pos = LatLong(gps.lat, gps.lon)
+            val m = gpsMarker
+            if (m == null) {
+                val nm = Marker(pos, bmGps, 0, 0)
+                layers.add(nm)
+                gpsMarker = nm
+                changed = true
+            } else if (m.latLong.latitude != pos.latitude || m.latLong.longitude != pos.longitude) {
+                m.latLong = pos
+                changed = true
+            }
+        } else if (gpsMarker != null) {
+            gpsMarker?.let { layers.remove(it) }
+            gpsMarker = null
+            changed = true
+        }
+        return changed
+    }
+
+    /** Центрирует карту на точке (из истории) и отключает автоцентрирование. */
+    fun focusOn(lat: Double, lon: Double) {
+        view.setCenter(LatLong(lat, lon))
+        view.setZoomLevel(17.toByte())
+        centered = true
+    }
+
+    fun destroy() {
+        try {
+            view.destroyAll()
+            tileCache?.destroy()
+            AndroidGraphicFactory.clearResourceMemoryCache()
+        } catch (e: Exception) { }
+    }
+
+    private companion object {
+        const val CELL_MIN_ZOOM = 13     // вышки из базы рисуются с этого масштаба
+        const val CELL_LIMIT = 500
+        const val MARKER_MIN_ZOOM = 15   // Wi-Fi/BLE метки рисуются с этого масштаба
+        const val CIRCLE_MIN_ZOOM = 16   // радиусы рисуются с этого масштаба
+        const val MARKER_LIMIT = 600
+        const val CIRCLE_LIMIT = 300
+    }
+}
