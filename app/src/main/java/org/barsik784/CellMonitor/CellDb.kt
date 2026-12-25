@@ -69,6 +69,22 @@ class CellDb private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "cells.db
         return out
     }
 
+    /** Вся импортированная база, для экспорта. */
+    fun all(): List<List<Any?>> {
+        val out = ArrayList<List<Any?>>()
+        readableDatabase.rawQuery("SELECT radio, mcc, net, area, cell, lat, lon, range FROM cells", null).use {
+            while (it.moveToNext()) {
+                out.add(
+                    listOf(
+                        it.getString(0), it.getInt(1), it.getInt(2), it.getInt(3), it.getLong(4),
+                        it.getDouble(5), it.getDouble(6), it.getInt(7)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
     fun count(): Long =
         readableDatabase.rawQuery("SELECT COUNT(*) FROM cells", null).use {
             if (it.moveToFirst()) it.getLong(0) else 0L

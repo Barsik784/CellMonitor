@@ -260,4 +260,12 @@
     <string name="style_est">Вычисленное местоположение</string>
     <string name="style_search">Местоположение: поиск</string>
     <string name="style_selected">Местоположение: выбранная метка</string>
+    <string name="style_hint">GPS, вычисленная позиция, поиск, выбранная метка</string>
+    <string name="chart_ref_devices">пунктир: 50 устройств</string>
+    <string name="chart_ref_km">пунктир: 1 км</string>
+    <string name="exp_position">Положение</string>
+    <string name="exp_log">Журнал</string>
+    <string name="exp_all">Все метки</string>
+    <string name="exp_ready">Готовые метки</string>
+    <string name="exp_csv">Включить CSV-файл</string>
 </resources>

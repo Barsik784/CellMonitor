@@ -10,14 +10,15 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /** Что можно экспортировать. geo = у записей есть координаты. */
-enum class ExportSet(val file: String, val title: String, val geo: Boolean) {
-    TOWERS("towers_learned", tr(R.string.s_vyuchennye_vyshki_po_gps), true),
-    SEEN("towers_seen", tr(R.string.s_vse_zamechennye_vyshki), false),
-    BLE_MAP("ble_points", tr(R.string.s_ble_polozheniya_ustroystv), true),
-    WIFI_MAP("wifi_points", tr(R.string.s_wi_fi_polozheniya_tochek), true),
-    BLE_LOG("ble_log", tr(R.string.s_ble_zhurnal), true),
-    WIFI_LOG("wifi_log", tr(R.string.s_wi_fi_zhurnal), true),
-    STATS("stats", tr(R.string.s_statistika_po_chasam), false)
+enum class ExportSet(val file: String, val group: String, val title: String, val geo: Boolean) {
+    WIFI_MAP("wifi_points", "Wi-Fi", tr(R.string.exp_position), true),
+    WIFI_LOG("wifi_log", "Wi-Fi", tr(R.string.exp_log), true),
+    BLE_MAP("ble_points", "BLE", tr(R.string.exp_position), true),
+    BLE_LOG("ble_log", "BLE", tr(R.string.exp_log), true),
+    CELL_ALL("cells_all", "Cell", tr(R.string.exp_all), true),
+    CELL_READY("cells_ready", "Cell", tr(R.string.exp_ready), true),
+    CELL_DB("cells_csv", "Cell", tr(R.string.exp_csv), true),
+    STATS("stats", "", tr(R.string.s_statistika_po_chasam), false)
 }
 
 enum class ExportFormat(val ext: String, val title: String, val geoOnly: Boolean) {
@@ -37,22 +38,16 @@ object Export {
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(Date(ms))
 
     private fun table(set: ExportSet): Table = when (set) {
-        ExportSet.TOWERS -> Table(
-            listOf("cell", "points", "ready", "lat", "lon", "range_m", "updated"),
-            UnknownStore.snapshot().map {
-                listOf(it.key, it.bins, it.ready, it.lat, it.lon, it.range, date(it.updated))
+        ExportSet.CELL_ALL -> allCells()
+        ExportSet.CELL_READY -> Table(
+            listOf("cell", "points", "lat", "lon", "range_m", "updated"),
+            UnknownStore.snapshot().filter { it.ready }.map {
+                listOf(it.key, it.bins, it.lat, it.lon, it.range, date(it.updated))
             }
         )
-        ExportSet.SEEN -> Table(
-            listOf("type", "cell"),
-            SeenStore.snapshot().map {
-                val type = when (it.type) {
-                    'C' -> "in_database"
-                    'U' -> "not_in_database"
-                    else -> "neighbor_without_id"
-                }
-                listOf(type, it.key)
-            }
+        ExportSet.CELL_DB -> Table(
+            listOf("radio", "mcc", "net", "area", "cell", "lat", "lon", "range_m"),
+            CellDb.get(Strings.ctx).all()
         )
         ExportSet.BLE_MAP -> points(BleStore.snapshot())
         ExportSet.WIFI_MAP -> points(WifiStore.snapshot())
@@ -62,6 +57,32 @@ object Export {
             listOf("hour", "new_cells", "new_wifi", "new_ble", "meters"),
             Stats.rows().map { (ms, v) -> listOf(date(ms), v[0], v[1], v[2], v[3]) }
         )
+    }
+
+    /** Все замеченные и выученные вышки; координаты из своих данных или из базы, если известны. */
+    private fun allCells(): Table {
+        val learned = UnknownStore.snapshot().associateBy { it.key }
+        val seen = SeenStore.snapshot().associateBy { it.key }
+        val db = CellDb.get(Strings.ctx)
+        val rows = (seen.keys + learned.keys).map { key ->
+            val l = learned[key]
+            val p = key.split(',')
+            val known = if (l != null || p.size != 5) null else {
+                val mcc = p[1].toIntOrNull()
+                val net = p[2].toIntOrNull()
+                val area = p[3].toIntOrNull()
+                val cell = p[4].toLongOrNull()
+                if (mcc == null || net == null || area == null || cell == null) null
+                else db.lookup(mcc, net, area, cell)
+            }
+            val status = when {
+                l != null -> if (l.ready) "ready" else "learning"
+                known != null -> "in_database"
+                else -> "no_position"
+            }
+            listOf<Any?>(key, status, l?.lat ?: known?.lat, l?.lon ?: known?.lon)
+        }
+        return Table(listOf("cell", "status", "lat", "lon"), rows)
     }
 
     private fun points(list: List<LocalBle>) = Table(

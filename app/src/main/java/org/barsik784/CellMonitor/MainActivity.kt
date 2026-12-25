@@ -97,6 +97,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import java.util.Locale
+import androidx.compose.ui.graphics.PathEffect
 import org.mapsforge.core.model.LatLong
 
 private val PERMS = arrayOf(
@@ -321,16 +322,11 @@ fun MainScreen(onSetup: () -> Unit, onSettings: () -> Unit) {
     val controller = remember { MapController(ctx) }
     DisposableEffect(Unit) { onDispose { controller.destroy() } }
     val appTheme by AppState.theme.collectAsState()
-    val mapStyle by AppState.mapStyle.collectAsState()
     val sysDark = isSystemInDarkTheme()
-    val mapDark = when (mapStyle) {
-        "dark" -> true
+    val mapDark = when (appTheme) {
+        "dark", "amoled" -> true
         "light" -> false
-        else -> when (appTheme) {
-            "dark", "amoled" -> true
-            "light" -> false
-            else -> sysDark
-        }
+        else -> sysDark
     }
     LaunchedEffect(mapVer, mapDark) { controller.loadMap(MapStore.file(ctx), mapDark) }
 
@@ -412,7 +408,7 @@ fun MainScreen(onSetup: () -> Unit, onSettings: () -> Unit) {
         // верхняя панель: поиск и счётчики
         SearchPanel(
             cells = seen.size, ble = if (bleOn) ble.size else -1, wifi = if (wifiOn) wifi.size else -1,
-            warning = spoofWarning(est, gps), message = msg,
+            warning = spoofWarning(est, gps),
             modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(8.dp),
             near = { gps?.let { LatLong(it.lat, it.lon) } ?: controller.view.model.mapViewPosition.center },
             onResults = { list -> controller.showSearch(list.map { it.lat to it.lon }, opts.colors.focus) }
@@ -444,57 +440,14 @@ fun MainScreen(onSetup: () -> Unit, onSettings: () -> Unit) {
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             item {
-                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Stat(tr(R.string.s_vsego), total.toString(), allTotal.toString())
-                    Stat(tr(R.string.s_s_id), seen.count { it.obs.complete }.toString(), allWithId.toString())
-                    Stat(
-                        tr(R.string.s_bez_id), seen.count { !it.obs.complete }.toString(),
-                        (allTotal - allWithId).coerceAtLeast(0).toString()
-                    )
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Stat(
-                        tr(R.string.s_neizv),
-                        seen.count { it.obs.complete && (it.known == null || it.fromLocal) }.toString(),
-                        allUnknown.toString()
-                    )
-                    Stat(tr(R.string.s_v_baze), rows.toString())
-                    Stat(tr(R.string.s_zapis), local.toString())
-                }
-                Text(
-                    est?.let { tr(R.string.s_pozitsiya_1_s_2, it.src, f5(it.lat), f5(it.lon), fDist(it.radius)) }
-                        ?: if (searchOn || wifiOn || bleOn) tr(R.string.s_pozitsii_poka_net_ryadom)
-                        else tr(R.string.s_poisk_vyklyuchen),
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Text(
-                    gps?.let { tr(R.string.s_gps_1_s_2, f5(it.lat), f5(it.lon), it.acc.toInt()) }
-                        ?: if (gpsOn) tr(R.string.s_gps_zhdem_fiks) else tr(R.string.s_gps_vyklyuchen),
-                    style = MaterialTheme.typography.bodySmall
-                )
-                val e = est
-                val g = gps
-                if (e != null && g != null) {
-                    val d = Estimator.distM(e.lat, e.lon, g.lat, g.lon)
-                    val margin = when {
-                        e.src.endsWith("BLE") -> 30.0
-                        e.src.endsWith("Wi-Fi") -> 60.0
-                        else -> 500.0
-                    }
-                    val limit = e.radius + g.acc + margin
-                    Text(
-                        if (d <= limit) tr(R.string.s_gps_i_vyshki_sovpadayut, fDist(d))
-                        else tr(R.string.s_gps_daleko_ot_vyshek, fDist(d)),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (d <= limit) Color(0xFF2E7D32) else Color(0xFFC62828)
-                    )
-                }
-                if (correctOn) Text(
-                    tr(R.string.s_korrektirovka_pishu_tochki_pri),
-                    style = MaterialTheme.typography.bodySmall
-                )
-                if (msg.isNotEmpty()) Text(msg, style = MaterialTheme.typography.bodySmall, color = Color(0xFFC62828))
+                                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                                    val cell = Modifier.weight(1f)
+                                    Count(tr(R.string.s_vsego), "$total/$allTotal", cell)
+                                    Count(tr(R.string.s_s_id), "${seen.count { it.obs.complete }}/$allWithId", cell)
+                                    Count(tr(R.string.s_bez_id), "${seen.count { !it.obs.complete }}/${(allTotal - allWithId).coerceAtLeast(0)}", cell)
+                                    Count(tr(R.string.s_neizv), "${seen.count { it.obs.complete && (it.known == null || it.fromLocal) }}/$allUnknown", cell)
+                                    Count(tr(R.string.s_v_baze), "$rows", cell)
+                                    Count(tr(R.string.s_zapis), "$local", cell)
                                 }
                             }
                             item { SectionHeader(tr(R.string.s_vyshki), seen.size, openCells) { openCells = !openCells } }
@@ -644,8 +597,6 @@ fun SettingsScreen(onBack: () -> Unit, onSetup: () -> Unit) {
     val bleSize by AppState.bleSize.collectAsState()
     val bleShape by AppState.bleShape.collectAsState()
     val theme by AppState.theme.collectAsState()
-    val mapStyleSetting by AppState.mapStyle.collectAsState()
-    val mapThemeInfo by AppState.mapThemeInfo.collectAsState()
     val colors by AppState.colors.collectAsState()
     val minPasses by AppState.bleMinPasses.collectAsState()
     val wifiOn by AppState.wifiOn.collectAsState()
@@ -727,7 +678,6 @@ fun SettingsScreen(onBack: () -> Unit, onSetup: () -> Unit) {
 
         ThemeSection(theme) { Prefs.setTheme(it) }
 
-        MapStyleSection(mapStyleSetting, mapThemeInfo) { Prefs.setMapStyle(it) }
 
         NetSection(
             title = tr(R.string.s_sotovye_seti),
@@ -1620,14 +1570,16 @@ private fun StatsSection(statsOn: Boolean, colors: MarkerColors) {
                         d.labels,
                         listOf(d.cell.map { it.toFloat() }, d.wifi.map { it.toFloat() }, d.ble.map { it.toFloat() }),
                         listOf(composeColor(colors.cell0), composeColor(colors.wifi), composeColor(colors.ble)),
-                        listOf(tr(R.string.s_vyshki), "Wi-Fi", "BLE")
+                        listOf(tr(R.string.s_vyshki), "Wi-Fi", "BLE"),
+                        50f, tr(R.string.chart_ref_devices)
                     ) { it.toInt().toString() }
                     BarChart(
                         tr(R.string.s_proydennoe_rasstoyanie_km),
                         d.labels,
                         listOf(d.km),
                         listOf(MaterialTheme.colorScheme.primary),
-                        emptyList()
+                        emptyList(),
+                        1f, tr(R.string.chart_ref_km)
                     ) { String.format(Locale.US, "%.1f", it) }
                     Text(
                         tr(R.string.s_za_period_1_s, d.cell.sum() + d.wifi.sum() + d.ble.sum(), String.format(Locale.US, "%.1f", d.km.sum())),
@@ -1651,15 +1603,19 @@ private fun BarChart(
     series: List<List<Float>>,
     colors: List<Color>,
     legend: List<String>,
+    ref: Float,
+    refLabel: String,
     fmt: (Float) -> String
 ) {
     val n = labels.size
     val totals = (0 until n).map { i -> series.sumOf { it[i].toDouble() }.toFloat() }
-    val maxV = (totals.maxOrNull() ?: 0f).coerceAtLeast(1f)
+    val dataMax = totals.maxOrNull() ?: 0f
+    // шкала не меньше опорной линии, чтобы пунктир всегда был виден
+    val maxV = maxOf(dataMax, ref)
     val axis = MaterialTheme.colorScheme.outline
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MaterialTheme.typography.titleSmall)
-        Text(tr(R.string.s_maksimum_za_stolbets_1, fmt(maxV)), style = MaterialTheme.typography.bodySmall)
+        Text(tr(R.string.s_maksimum_za_stolbets_1, fmt(dataMax)) + " · " + refLabel, style = MaterialTheme.typography.bodySmall)
         Canvas(Modifier.fillMaxWidth().height(120.dp)) {
             val w = size.width
             val h = size.height
@@ -1676,6 +1632,11 @@ private fun BarChart(
                     y -= bh
                 }
             }
+            val ry = h - ref / maxV * (h - 4f)
+            drawLine(
+                axis, Offset(0f, ry), Offset(w, ry), strokeWidth = 3f,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))
+            )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(labels.first(), style = MaterialTheme.typography.labelSmall)
@@ -1707,7 +1668,10 @@ private fun MarkStyleSection() {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }) {
-                Text(tr(R.string.style_title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.weight(1f)) {
+                    Text(tr(R.string.style_title), style = MaterialTheme.typography.titleMedium)
+                    if (!expanded) Text(tr(R.string.style_hint), style = MaterialTheme.typography.bodySmall)
+                }
                 Text(if (expanded) "▲" else "▼")
             }
             if (expanded) titles.forEach { (kind, title) ->
@@ -1737,5 +1701,13 @@ private fun MarkStyleSection() {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun Count(label: String, value: String, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, fontSize = 12.sp, maxLines = 1)
+        Text(label, fontSize = 9.sp, maxLines = 1)
     }
 }

@@ -3,6 +3,14 @@ package org.barsik784.CellMonitor
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,7 +20,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -204,7 +211,7 @@ fun spoofWarning(e: Estimate?, g: GpsFix?): String? {
 
 @Composable
 fun SearchPanel(
-    cells: Int, ble: Int, wifi: Int, warning: String?, message: String,
+    cells: Int, ble: Int, wifi: Int, warning: String?,
     modifier: Modifier, near: () -> LatLong,
     onResults: (List<MarkItem>) -> Unit, onPick: (MarkItem?) -> Unit
 ) {
@@ -248,48 +255,53 @@ fun SearchPanel(
         searching = false
     }
     Card(modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp)) {
-        Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
-            OutlinedTextField(
-                value = query, singleLine = true,
-                onValueChange = {
-                    if (it.isEmpty()) close() else {
-                        if (picked) onPick(null)
-                        picked = false
-                        query = it
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent
-                ),
-                leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
-                placeholder = { Text(tr(R.string.search_hint)) },
-                trailingIcon = {
-                    Row(Modifier.padding(end = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (query.isNotEmpty()) Text("✕", Modifier.clickable { close() }.padding(6.dp))
-                        listOf("Cells" to cells, "BLE" to ble, "Wi-Fi" to wifi).forEach { (name, n) ->
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(if (n < 0) "–" else "$n", style = MaterialTheme.typography.titleSmall)
-                                Text(name, fontSize = 9.sp)
+        Column(Modifier.padding(horizontal = 12.dp)) {
+            Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_search), contentDescription = null)
+                Box(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                    if (query.isEmpty()) Text(tr(R.string.search_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    BasicTextField(
+                        value = query, singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth(),
+                        onValueChange = {
+                            if (it.isEmpty()) close() else {
+                                if (picked) onPick(null)
+                                picked = false
+                                query = it
                             }
+                        }
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (query.isNotEmpty()) Text("✕", Modifier.clickable { close() }.padding(6.dp))
+                    listOf("Cells" to cells, "BLE" to ble, "Wi-Fi" to wifi).forEach { (name, n) ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(if (n < 0) "–" else "$n", fontSize = 13.sp, lineHeight = 15.sp)
+                            Text(name, fontSize = 9.sp, lineHeight = 11.sp)
                         }
                     }
                 }
-            )
+            }
+            // видно два результата, остальные прокручиваются
+            Column(Modifier.heightIn(max = 88.dp).verticalScroll(rememberScrollState())) {
             found.forEach { item ->
-                Text(item.label, Modifier.fillMaxWidth().clickable {
-                    picked = true
-                    query = item.label
-                    found = emptyList()
-                    focusManager.clearFocus()
-                    onPick(item)
-                }.padding(horizontal = 14.dp, vertical = 8.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(44.dp).clickable {
+                        picked = true
+                        query = item.label
+                        found = emptyList()
+                        focusManager.clearFocus()
+                        onPick(item)
+                    },
+                    contentAlignment = Alignment.CenterStart
+                ) { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
             }
             if (searching) Text(tr(R.string.search_busy), Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall)
             else if (!picked && query.trim().length >= 2 && found.isEmpty()) Text(tr(R.string.search_empty), Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall)
             warning?.let { Text(it, color = Color(0xFFC62828), style = MaterialTheme.typography.bodySmall) }
-            if (message.isNotEmpty()) Text(message, color = Color(0xFFC62828), style = MaterialTheme.typography.bodySmall)
         }
     }
 }

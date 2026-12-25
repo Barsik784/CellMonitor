@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,8 +42,12 @@ fun ExportScreen(onBack: () -> Unit) {
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
 
+    val rows by AppState.dbRows.collectAsState()
+    // пункт про CSV показываем, только если база импортирована
+    val visible = ExportSet.values().filter { it != ExportSet.CELL_DB || rows > 0L }
+
     // порядок как в списке; в геоформатах наборы без координат не участвуют
-    val chosen = ExportSet.values().filter { it in sets && (it.geo || !format.geoOnly) }
+    val chosen = visible.filter { it in sets && (it.geo || !format.geoOnly) }
 
     val save = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -77,7 +82,12 @@ fun ExportScreen(onBack: () -> Unit) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 Text(tr(R.string.s_chto_eksportirovat), style = MaterialTheme.typography.titleMedium)
-                ExportSet.values().forEach { s ->
+                var group = ""
+                visible.forEach { s ->
+                    if (s.group != group) {
+                        group = s.group
+                        if (group.isNotEmpty()) Text("$group:", style = MaterialTheme.typography.titleSmall)
+                    }
                     val enabled = s.geo || !format.geoOnly
                     val toggle = { sets = if (s in sets) sets - s else sets + s }
                     Row(

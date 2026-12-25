@@ -124,7 +124,7 @@ object MapSearch {
 
     private fun top(q: String, all: Collection<Triple<Place, Int, Double>>): List<MarkItem> =
         all.sortedWith(compareBy({ it.second }, { !it.first.key.startsWith(q) }, { it.third }))
-            .take(8)
+            .take(30)
             .map { (p, _, d) ->
                 val far = if (d >= 1000) String.format(Locale.US, "%.1f km", d / 1000) else "${d.toInt()} m"
                 MarkItem("map:${p.lat},${p.lon}", p.lat, p.lon, "${p.name} · $far", p.tag)
