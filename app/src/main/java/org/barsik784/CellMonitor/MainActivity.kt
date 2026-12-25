@@ -789,6 +789,8 @@ fun SettingsScreen(onBack: () -> Unit, onSetup: () -> Unit) {
 
         ColorSection(colors)
 
+        MarkStyleSection()
+
         if (msg.isNotEmpty()) Text(msg, color = Color(0xFFC62828))
         Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text(tr(R.string.s_nazad)) }
     }
@@ -1688,6 +1690,51 @@ private fun BarChart(
                         Text(" $name", style = MaterialTheme.typography.bodySmall)
                     }
                 }
+            }
+        }
+    }
+}
+
+// ───────────────────────── стиль особых меток ─────────────────────────
+
+@Composable
+private fun MarkStyleSection() {
+    var expanded by remember { mutableStateOf(false) }
+    val titles = listOf(
+        MarkKind.GPS to tr(R.string.style_gps), MarkKind.EST to tr(R.string.style_est),
+        MarkKind.SEARCH to tr(R.string.style_search), MarkKind.SELECTED to tr(R.string.style_selected)
+    )
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }) {
+                Text(tr(R.string.style_title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Text(if (expanded) "▲" else "▼")
+            }
+            if (expanded) titles.forEach { (kind, title) ->
+                var shape by remember { mutableStateOf(MarkStyles.shape(kind)) }
+                var size by remember { mutableStateOf(MarkStyles.size(kind).toFloat()) }
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SHAPES.forEach { (id, label) ->
+                        val pick = { shape = id; MarkStyles.setShape(kind, id) }
+                        if (id == shape) {
+                            Button(onClick = pick, modifier = Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) {
+                                Text(label, fontSize = 18.sp)
+                            }
+                        } else {
+                            OutlinedButton(onClick = pick, modifier = Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) {
+                                Text(label, fontSize = 18.sp)
+                            }
+                        }
+                    }
+                }
+                Text(tr(R.string.s_razmer_metok_1_s, size.toInt()))
+                Slider(
+                    value = size,
+                    onValueChange = { size = it },
+                    onValueChangeFinished = { MarkStyles.setSize(kind, size.toInt()) },
+                    valueRange = 12f..48f
+                )
             }
         }
     }

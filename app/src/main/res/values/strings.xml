@@ -255,4 +255,9 @@
     <string name="edit_cancel">Отмена</string>
     <string name="search_busy">Ищу рядом…</string>
     <string name="search_empty">Рядом ничего не найдено</string>
+    <string name="style_title">Стиль меток</string>
+    <string name="style_gps">Местоположение GPS</string>
+    <string name="style_est">Вычисленное местоположение</string>
+    <string name="style_search">Местоположение: поиск</string>
+    <string name="style_selected">Местоположение: выбранная метка</string>
 </resources>

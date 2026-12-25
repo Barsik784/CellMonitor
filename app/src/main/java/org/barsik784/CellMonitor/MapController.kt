@@ -81,7 +81,7 @@ class MapController(private val ctx: Context) {
         for (l in searchLayers) layers.remove(l)
         searchLayers.clear()
         if (points.isNotEmpty()) {
-            val bmp = marker(rgb(color), (18 * density).toInt(), "circle")
+            val bmp = special(color, MarkKind.SEARCH)
             for (p in points) searchLayers.add(Marker(LatLong(p.first, p.second), bmp, 0, 0))
             for (l in searchLayers) layers.add(l)
         }
@@ -190,11 +190,14 @@ class MapController(private val ctx: Context) {
         return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(ctx.resources, bmp))
     }
 
+    private fun special(color: Int, kind: MarkKind): MBitmap =
+        marker(rgb(color), (MarkStyles.size(kind) * density).toInt(), MarkStyles.shape(kind))
+
     private fun rgb(v: Int) = (0xFF shl 24) or (v and 0xFFFFFF)
 
     private fun ensureStyle(o: MapOptions) {
         val c = o.colors
-        val key = "${o.cellSize}/${o.cellShape}/${o.bleSize}/${o.bleShape}/${o.wifiSize}/${o.wifiShape}/$c"
+        val key = "${o.cellSize}/${o.cellShape}/${o.bleSize}/${o.bleShape}/${o.wifiSize}/${o.wifiShape}/$c/${MarkStyles.signature()}"
         if (key == styleKey) return
         styleKey = key
         val cs = (o.cellSize * density).toInt()
@@ -208,9 +211,9 @@ class MapController(private val ctx: Context) {
         bmCellAll = marker(rgb(c.cellAll), (cs * 0.7f).toInt(), o.cellShape)
         bmBle = marker(rgb(c.ble), (o.bleSize * density).toInt(), o.bleShape)
         bmWifi = marker(rgb(c.wifi), (o.wifiSize * density).toInt(), o.wifiShape)
-        bmGps = marker(rgb(c.gps), (20 * density).toInt(), "circle")
-        bmEst = marker(rgb(c.est), (22 * density).toInt(), "circle")
-        bmFocus = marker(rgb(c.focus), (34 * density).toInt(), "ring")
+        bmGps = special(c.gps, MarkKind.GPS)
+        bmEst = special(c.est, MarkKind.EST)
+        bmFocus = special(c.focus, MarkKind.SELECTED)
     }
 
     /**
