@@ -257,5 +257,6 @@
     <string name="edit_save">Сохранить</string>
     <string name="edit_reset">Сбросить</string>
     <string name="edit_cancel">Отмена</string>
-    <string name="search_indexing">Готовлю поиск по карте: %1$d%%</string>
+    <string name="search_busy">Ищу рядом…</string>
+    <string name="search_empty">Рядом ничего не найдено</string>
 </resources>

@@ -12,7 +12,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Card
@@ -209,18 +208,28 @@ fun SearchPanel(
     var query by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<List<MarkItem>>(emptyList()) }
     val ctx = LocalContext.current
-    val indexing by MapSearch.progress.collectAsState()
-    LaunchedEffect(Unit) { MapSearch.prepare(ctx) }
-    LaunchedEffect(query, indexing < 0) {
-        delay(250L)
+    var searching by remember { mutableStateOf(false) }
+    LaunchedEffect(query) {
+        searching = false
+        delay(350L)
         val q = query.trim()
-        found = if (q.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
+        found = emptyList()
+        if (q.isEmpty()) return@LaunchedEffect
+        searching = true
+        val center = near()
+        withContext(Dispatchers.IO) {
             val n = MapSearch.norm(q)
             val own = knownItems()
                 .filter { MapSearch.errors(n, MapSearch.norm("${it.label} ${it.title} ${it.id}")) <= MapSearch.allowed(n.length) }
                 .distinctBy { it.id }.take(3)
-            own + MapSearch.search(q, near())
+            found = own
+            try {
+                MapSearch.search(ctx, q, center) { found = own + it }
+            } catch (e: java.io.IOException) {
+                AppState.message.value = "${e.message}"
+            }
         }
+        searching = false
     }
     Card(modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp)) {
         Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
@@ -247,7 +256,8 @@ fun SearchPanel(
             found.forEach { item ->
                 Text(item.label, Modifier.fillMaxWidth().clickable { query = ""; onPick(item) }.padding(horizontal = 14.dp, vertical = 8.dp))
             }
-            if (indexing >= 0 && query.isNotEmpty()) Text(tr(R.string.search_indexing, indexing), Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall)
+            if (searching) Text(tr(R.string.search_busy), Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall)
+            else if (query.trim().length >= 2 && found.isEmpty()) Text(tr(R.string.search_empty), Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall)
             warning?.let { Text(it, color = Color(0xFFC62828), style = MaterialTheme.typography.bodySmall) }
             if (message.isNotEmpty()) Text(message, color = Color(0xFFC62828), style = MaterialTheme.typography.bodySmall)
         }
