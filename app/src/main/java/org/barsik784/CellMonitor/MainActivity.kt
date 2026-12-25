@@ -407,10 +407,16 @@ fun MainScreen(onSetup: () -> Unit, onSettings: () -> Unit) {
         SearchPanel(
             cells = seen.size, ble = if (bleOn) ble.size else -1, wifi = if (wifiOn) wifi.size else -1,
             warning = spoofWarning(est, gps), message = msg,
-            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(8.dp)
+            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(8.dp),
+            near = { gps?.let { LatLong(it.lat, it.lon) } ?: controller.view.model.mapViewPosition.center }
         ) { item ->
-            controller.focusOn(item.lat, item.lon)
-            selected = LatLong(item.lat, item.lon)
+            if (item.id.startsWith("map:")) {
+                selected = null
+                AppState.focus.value = item.lat to item.lon
+            } else {
+                controller.focusOn(item.lat, item.lon)
+                selected = LatLong(item.lat, item.lon)
+            }
         }
 
         // нижняя часть: меню (список найденного) и 4 кнопки поверх карты

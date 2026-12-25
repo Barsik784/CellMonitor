@@ -9,6 +9,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -198,23 +204,34 @@ fun spoofWarning(e: Estimate?, g: GpsFix?): String? {
 @Composable
 fun SearchPanel(
     cells: Int, ble: Int, wifi: Int, warning: String?, message: String,
-    modifier: Modifier, onPick: (MarkItem) -> Unit
+    modifier: Modifier, near: () -> LatLong, onPick: (MarkItem) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<List<MarkItem>>(emptyList()) }
-    LaunchedEffect(query) {
+    val ctx = LocalContext.current
+    val indexing by MapSearch.progress.collectAsState()
+    LaunchedEffect(Unit) { MapSearch.prepare(ctx) }
+    LaunchedEffect(query, indexing < 0) {
+        delay(250L)
         val q = query.trim()
         found = if (q.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
-            knownItems().filter { "${it.label} ${it.title} ${it.id}".contains(q, ignoreCase = true) }
-                .distinctBy { it.id }.take(8)
+            val n = MapSearch.norm(q)
+            val own = knownItems()
+                .filter { MapSearch.errors(n, MapSearch.norm("${it.label} ${it.title} ${it.id}")) <= MapSearch.allowed(n.length) }
+                .distinctBy { it.id }.take(3)
+            own + MapSearch.search(q, near())
         }
     }
-    Card(modifier.fillMaxWidth()) {
-        Column(Modifier.padding(6.dp)) {
+    Card(modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp)) {
+        Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
-                leadingIcon = { Text("🔍") },
+                shape = RoundedCornerShape(24.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent
+                ),
+                leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
                 placeholder = { Text(tr(R.string.search_hint)) },
                 trailingIcon = {
                     Row(Modifier.padding(end = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -228,8 +245,9 @@ fun SearchPanel(
                 }
             )
             found.forEach { item ->
-                Text(item.label, Modifier.fillMaxWidth().clickable { query = ""; onPick(item) }.padding(8.dp))
+                Text(item.label, Modifier.fillMaxWidth().clickable { query = ""; onPick(item) }.padding(horizontal = 14.dp, vertical = 8.dp))
             }
+            if (indexing >= 0 && query.isNotEmpty()) Text(tr(R.string.search_indexing, indexing), Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall)
             warning?.let { Text(it, color = Color(0xFFC62828), style = MaterialTheme.typography.bodySmall) }
             if (message.isNotEmpty()) Text(message, color = Color(0xFFC62828), style = MaterialTheme.typography.bodySmall)
         }
