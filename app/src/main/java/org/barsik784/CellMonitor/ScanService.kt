@@ -206,6 +206,7 @@ class ScanService : Service() {
                         }
                         BleLog.flushIfDue(now)
                         for (d in devs) d.peak = d.rssi
+                        Anchors.check(BleStore, true, devs.map { it.addr }.toSet(), screenOn, now)
                         AppState.ble.value = devs.map { BleItem(it.addr, it.name, it.rssi, BleStore.info(it.addr)) }
                         AppState.bleHeard.value = devs.mapNotNull { d ->
                             BleStore.confirmedPos(d.addr)?.let { WPt(it.first, it.second, d.rssi) }
@@ -331,6 +332,8 @@ class ScanService : Service() {
                 if (ageMs <= 30_000L) WifiStore.confirmedPos(bssid)?.let { heard.add(WPt(it.first, it.second, r.level)) }
             }
             if (record) WifiStore.evaluate(now)
+            val fresh = results.filter { boot - it.timestamp / 1000L <= 40_000L }.mapNotNull { it.BSSID }.toSet()
+            Anchors.check(WifiStore, false, fresh, fresh.isNotEmpty(), now)
             WifiLog.flushIfDue(now)
             AppState.wifi.value = items.sortedByDescending { it.rssi }
             AppState.wifiHeard.value = heard

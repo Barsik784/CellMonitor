@@ -368,7 +368,7 @@ class MapController(private val ctx: Context) {
 
         // 1. статические метки
         val bbKey = if (bb == null) "" else "${bb.minLatitude},${bb.maxLatitude},${bb.minLongitude},${bb.maxLongitude}"
-        val sSig = "${Edits.version}|$bbKey|$zoom|${BleStore.version()},${WifiStore.version()},${AppState.dbRows.value}," +
+        val sSig = "${Edits.version}|${Anchors.version}|$bbKey|$zoom|${BleStore.version()},${WifiStore.version()},${AppState.dbRows.value}," +
             "${UnknownStore.count()}|${opts.cellMap}${opts.bleMap}${opts.wifiMap}${opts.bleRadius}${opts.wifiRadius}|$styleKey"
         if (sSig != staticSig) {
             staticSig = sSig

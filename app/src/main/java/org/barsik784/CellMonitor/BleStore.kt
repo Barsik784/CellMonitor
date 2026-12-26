@@ -156,7 +156,7 @@ class PassStore(
 
     private fun reindex(addr: String, d: Dev) {
         val c = active(d)
-        if (c != null) index.put(addr, Edits.get(addr)?.lat ?: c.lat, Edits.get(addr)?.lon ?: c.lon) else index.remove(addr)
+        if (c != null && !Anchors.asleep(addr)) index.put(addr, Edits.get(addr)?.lat ?: c.lat, Edits.get(addr)?.lon ?: c.lon) else index.remove(addr)
         ver++
     }
 
@@ -209,7 +209,7 @@ class PassStore(
         }
         for ((addr, d) in devs) {
             val c = active(d)
-            if (c != null) index.put(addr, Edits.get(addr)?.lat ?: c.lat, Edits.get(addr)?.lon ?: c.lon)
+            if (c != null && !Anchors.asleep(addr)) index.put(addr, Edits.get(addr)?.lat ?: c.lat, Edits.get(addr)?.lon ?: c.lon)
         }
         ver++
     }
@@ -238,7 +238,7 @@ class PassStore(
     fun rebuild() {
         for ((addr, d) in devs) {
             val c = active(d)
-            if (c != null) index.put(addr, Edits.get(addr)?.lat ?: c.lat, Edits.get(addr)?.lon ?: c.lon) else index.remove(addr)
+            if (c != null && !Anchors.asleep(addr)) index.put(addr, Edits.get(addr)?.lat ?: c.lat, Edits.get(addr)?.lon ?: c.lon) else index.remove(addr)
         }
         ver++
     }
@@ -322,9 +322,25 @@ class PassStore(
     @Synchronized
     fun confirmedPos(addr: String): Pair<Double, Double>? {
         val d = devs[addr] ?: return null
+        if (Anchors.asleep(addr)) return null
         val c = active(d) ?: return null
         val e = Edits.get(addr)
         return (e?.lat ?: c.lat) to (e?.lon ?: c.lon)
+    }
+
+    /** Все подтверждённые метки, включая спящие: адрес и положение. */
+    @Synchronized
+    fun anchors(): List<Triple<String, Double, Double>> = devs.entries.mapNotNull { (addr, d) ->
+        active(d)?.let { Triple(addr, Edits.get(addr)?.lat ?: it.lat, Edits.get(addr)?.lon ?: it.lon) }
+    }
+
+    /** Якорь сбит: забываем его проезды, дальше он должен заслужить место заново. */
+    @Synchronized
+    fun forget(addr: String) {
+        if (devs.remove(addr) == null) return
+        index.remove(addr)
+        ver++
+        rewriteFile()
     }
 
     /** Положение для журнала: подтверждённое, а если его нет, то по самому свежему месту. */

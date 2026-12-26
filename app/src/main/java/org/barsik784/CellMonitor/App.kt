@@ -10,6 +10,7 @@ class App : Application() {
         AndroidGraphicFactory.createInstance(this)
         Prefs.init(this)
         Edits.init(this)
+        Anchors.init(this)
         SeenStore.init(this)
         UnknownStore.init(this)
         BleStore.init(this)
