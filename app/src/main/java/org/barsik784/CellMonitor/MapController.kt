@@ -1,5 +1,6 @@
 package org.barsik784.CellMonitor
 
+import org.mapsforge.core.graphics.Filter
 import org.mapsforge.map.layer.cache.FileSystemTileCache
 import org.mapsforge.map.layer.cache.InMemoryTileCache
 import org.mapsforge.map.layer.cache.TwoLevelTileCache
@@ -26,7 +27,6 @@ import org.mapsforge.map.layer.overlay.Marker
 import org.mapsforge.map.layer.renderer.TileRendererLayer
 import org.mapsforge.map.reader.MapFile
 import org.mapsforge.map.rendertheme.InternalRenderTheme
-import org.mapsforge.map.rendertheme.XmlRenderTheme
 import java.io.File
 
 /**
@@ -207,7 +207,7 @@ class MapController(private val ctx: Context) {
         p.color = Color.WHITE
         shapeAt(0f)
         p.color = color
-        shapeAt(maxOf(2f, s * 0.12f))
+        shapeAt(if (darkMap) maxOf(3f, s * 0.17f) else maxOf(2f, s * 0.12f))   // на тёмной обводка толще
         if (shape == "ring") {
             p.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
             c.drawCircle(half, half, half * 0.35f, p)
@@ -218,11 +218,27 @@ class MapController(private val ctx: Context) {
     private fun special(color: Int, kind: MarkKind): MBitmap =
         marker(rgb(color), (MarkStyles.size(kind) * density).toInt(), MarkStyles.shape(kind))
 
-    private fun rgb(v: Int) = (0xFF shl 24) or (v and 0xFFFFFF)
+    private var darkMap = false
+
+    private fun rgb(v: Int) = (0xFF shl 24) or ((if (darkMap) vivid(v) else v) and 0xFFFFFF)
+
+    /** Цвет поярче для тёмной карты: фиолетовый становится ярко-розовым, серый просто светлее. */
+    private fun vivid(v: Int): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV((0xFF shl 24) or (v and 0xFFFFFF), hsv)
+        if (hsv[1] < 0.25f) {
+            hsv[2] = maxOf(hsv[2], 0.85f)
+        } else {
+            if (hsv[0] in 255f..300f) hsv[0] = 315f
+            hsv[1] = maxOf(hsv[1], 0.75f)
+            hsv[2] = 1f
+        }
+        return Color.HSVToColor(hsv) and 0xFFFFFF
+    }
 
     private fun ensureStyle(o: MapOptions) {
         val c = o.colors
-        val key = "${o.cellSize}/${o.cellShape}/${o.bleSize}/${o.bleShape}/${o.wifiSize}/${o.wifiShape}/$c/${MarkStyles.signature()}"
+        val key = "${o.cellSize}/${o.cellShape}/${o.bleSize}/${o.bleShape}/${o.wifiSize}/${o.wifiShape}/$c/${MarkStyles.signature()}/$darkMap"
         if (key == styleKey) return
         styleKey = key
         val cs = (o.cellSize * density).toInt()
@@ -241,31 +257,9 @@ class MapController(private val ctx: Context) {
         bmFocus = special(c.focus, MarkKind.SELECTED)
     }
 
-    /**
-     * Тёмный стиль в Mapsforge называется MOTORIDER_DARK, но в разных версиях он лежит в разных классах
-     * (MapsforgeThemes или InternalRenderTheme). Ищем по имени, чтобы не зависеть от версии.
-     */
-    private fun findDarkTheme(): Pair<String, XmlRenderTheme>? {
-        val classes = listOf(
-            "org.mapsforge.map.rendertheme.internal.MapsforgeThemes",
-            "org.mapsforge.map.android.rendertheme.MapsforgeThemes",
-            "org.mapsforge.map.rendertheme.InternalRenderTheme"
-        )
-        for (cn in classes) {
-            try {
-                val constants = Class.forName(cn).enumConstants ?: continue
-                for (c in constants) {
-                    if ((c as Enum<*>).name == "MOTORIDER_DARK" && c is XmlRenderTheme) {
-                        return (cn.substringAfterLast('.') + ".MOTORIDER_DARK") to c
-                    }
-                }
-            } catch (e: Exception) { }
-        }
-        return null
-    }
-
     fun loadMap(file: File, dark: Boolean = false) {
         if (!file.exists()) return
+        darkMap = dark
         try {
             baseLayer?.let { view.layerManager.layers.remove(it) }
             tileCache?.destroy()
@@ -286,21 +280,10 @@ class MapController(private val ctx: Context) {
             val layer = TileRendererLayer(
                 cache, MapFile(file), view.model.mapViewPosition, AndroidGraphicFactory.INSTANCE
             )
-            var info = tr(R.string.s_svetlyy_stil_po_umolchaniyu)
-            val theme: XmlRenderTheme = if (dark) {
-                val found = findDarkTheme()
-                if (found != null) {
-                    info = tr(R.string.s_temnyy_stil_mapsforge_1, found.first)
-                    found.second
-                } else {
-                    info = tr(R.string.s_temnyy_stil_ne_nayden)
-                    InternalRenderTheme.DEFAULT
-                }
-            } else {
-                InternalRenderTheme.DEFAULT
-            }
-            AppState.mapThemeInfo.value = info
-            layer.setXmlRenderTheme(theme)
+            // отдельного тёмного стиля в Mapsforge 0.21 нет: инвертируем плитки в оттенках серого.
+            // Метки фильтр не затрагивает, их цвета остаются прежними.
+            view.model.displayModel.setFilter(if (dark) Filter.GRAYSCALE_INVERT else Filter.NONE)
+            layer.setXmlRenderTheme(InternalRenderTheme.DEFAULT)
             view.layerManager.layers.add(0, layer)
             baseLayer = layer
             view.layerManager.redrawLayers()
@@ -327,16 +310,17 @@ class MapController(private val ctx: Context) {
     }
 
     private fun circle(pos: LatLong, radiusM: Float, rgbc: Int, fillA: Int, strokeA: Int): Circle {
-        val r = (rgbc shr 16) and 0xFF
-        val g = (rgbc shr 8) and 0xFF
-        val b = rgbc and 0xFF
+        val c = if (darkMap) vivid(rgbc) else rgbc
+        val r = (c shr 16) and 0xFF
+        val g = (c shr 8) and 0xFF
+        val b = c and 0xFF
         val fill = AndroidGraphicFactory.INSTANCE.createPaint()
-        fill.setColor(Color.argb(fillA, r, g, b))
+        fill.setColor(Color.argb(if (darkMap) fillA + 25 else fillA, r, g, b))
         fill.setStyle(Style.FILL)
         val stroke = AndroidGraphicFactory.INSTANCE.createPaint()
-        stroke.setColor(Color.argb(strokeA, r, g, b))
+        stroke.setColor(Color.argb(if (darkMap) 255 else strokeA, r, g, b))
         stroke.setStyle(Style.STROKE)
-        stroke.setStrokeWidth(2f)
+        stroke.setStrokeWidth(if (darkMap) 2f * density else 2f)
         return Circle(pos, radiusM, fill, stroke)
     }
 
