@@ -73,6 +73,8 @@ class MapController(private val ctx: Context) {
     /** Нажатие на карту: координаты ближайшей метки или null, если рядом меток нет. */
     var onPick: ((LatLong?) -> Unit)? = null
 
+    private var area: BoundingBox? = null
+    private var areaZoom = -1
     private val searchLayers = ArrayList<Layer>()
 
     /** Все результаты поиска разом; пустой список убирает их с карты. */
@@ -107,6 +109,8 @@ class MapController(private val ctx: Context) {
     }
 
     init {
+        org.mapsforge.core.util.Parameters.NUMBER_OF_THREADS =
+            (Runtime.getRuntime().availableProcessors() - 1).coerceIn(2, 4)
         view.isClickable = true
         view.mapScaleBar.isVisible = true
         view.setBuiltInZoomControls(true)
@@ -245,8 +249,9 @@ class MapController(private val ctx: Context) {
             baseLayer?.let { view.layerManager.layers.remove(it) }
             tileCache?.destroy()
             val cache = AndroidUtil.createTileCache(
-                ctx, if (dark) "tiles-dark" else "tiles", view.model.displayModel.tileSize, 1f,
-                view.model.frameBufferModel.overdrawFactor
+                ctx, "tiles${if (dark) "-dark" else ""}-${file.length()}-${file.lastModified()}",
+                view.model.displayModel.tileSize, 1f,
+                view.model.frameBufferModel.overdrawFactor, true
             )
             tileCache = cache
             val layer = TileRendererLayer(
@@ -349,10 +354,10 @@ class MapController(private val ctx: Context) {
         val layers = view.layerManager.layers
         var pos = start
         for (l in fresh) {
-            layers.add(pos, l)
+            layers.add(pos, l, false)     // перерисовка одна, в конце draw()
             pos++
         }
-        for (l in old) layers.remove(l)
+        for (l in old) layers.remove(l, false)
         old.clear()
         old.addAll(fresh)
     }
@@ -363,8 +368,22 @@ class MapController(private val ctx: Context) {
         var changed = false
         val offset = if (baseLayer != null) 1 else 0
 
-        val bb: BoundingBox? = try { view.boundingBox } catch (e: Exception) { null }
+        val screen: BoundingBox? = try { view.boundingBox } catch (e: Exception) { null }
         val zoom = view.model.mapViewPosition.zoomLevel.toInt()
+        val old = area
+        if (screen != null && (old == null || zoom != areaZoom ||
+                screen.minLatitude < old.minLatitude || screen.maxLatitude > old.maxLatitude ||
+                screen.minLongitude < old.minLongitude || screen.maxLongitude > old.maxLongitude)
+        ) {
+            val dLat = (screen.maxLatitude - screen.minLatitude) * 0.25
+            val dLon = (screen.maxLongitude - screen.minLongitude) * 0.25
+            area = BoundingBox(
+                (screen.minLatitude - dLat).coerceAtLeast(-85.0), (screen.minLongitude - dLon).coerceAtLeast(-180.0),
+                (screen.maxLatitude + dLat).coerceAtMost(85.0), (screen.maxLongitude + dLon).coerceAtMost(180.0)
+            )
+            areaZoom = zoom
+        }
+        val bb = area
 
         // 1. статические метки
         val bbKey = if (bb == null) "" else "${bb.minLatitude},${bb.maxLatitude},${bb.minLongitude},${bb.maxLongitude}"

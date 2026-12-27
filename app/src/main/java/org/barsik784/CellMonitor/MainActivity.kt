@@ -1504,9 +1504,16 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 
 @Composable
 private fun BackgroundSection(granted: Boolean, onRequest: () -> Unit, onBattery: () -> Unit) {
+    var autostart by remember { mutableStateOf(Prefs.get("autostart", "false") == "true") }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(tr(R.string.s_rabota_v_fone), style = MaterialTheme.typography.titleMedium)
+            SwitchRow(tr(R.string.autostart), autostart) { on ->
+                autostart = on
+                Prefs.put("autostart", "$on")
+                if (on && !granted) onRequest()
+            }
+            if (autostart && !granted) Text(tr(R.string.autostart_need_bg), style = MaterialTheme.typography.bodySmall)
             Text(
                 if (granted) tr(R.string.s_geolokatsiya_razreshit_vsegda_vydana)
                 else tr(R.string.s_geolokatsiya_seychas_tolko_pri),

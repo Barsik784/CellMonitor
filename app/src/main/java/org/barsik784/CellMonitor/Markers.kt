@@ -10,6 +10,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -285,7 +289,25 @@ fun SearchPanel(
                 }
             }
             // видно два результата, остальные прокручиваются
-            Column(Modifier.heightIn(max = 88.dp).verticalScroll(rememberScrollState())) {
+            val scroll = rememberScrollState()
+            val bar = MaterialTheme.colorScheme.primary
+            Column(
+                Modifier.heightIn(max = 88.dp)
+                    // полоса прокрутки: видно, что список листается
+                    .drawWithContent {
+                        drawContent()
+                        if (scroll.maxValue in 1 until Int.MAX_VALUE) {
+                            val total = size.height + scroll.maxValue
+                            val thumb = maxOf(size.height * size.height / total, 20.dp.toPx())
+                            val top = (size.height - thumb) * scroll.value / scroll.maxValue
+                            val w = 4.dp.toPx()
+                            drawRoundRect(bar.copy(alpha = 0.2f), Offset(size.width - w, 0f), Size(w, size.height), CornerRadius(w))
+                            drawRoundRect(bar, Offset(size.width - w, top), Size(w, thumb), CornerRadius(w))
+                        }
+                    }
+                    .verticalScroll(scroll)
+                    .padding(end = 10.dp)
+            ) {
             found.forEach { item ->
                 Box(
                     Modifier.fillMaxWidth().height(44.dp).clickable {

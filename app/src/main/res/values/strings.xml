@@ -268,4 +268,6 @@
     <string name="exp_all">Все метки</string>
     <string name="exp_ready">Готовые метки</string>
     <string name="exp_csv">Включить CSV-файл</string>
+    <string name="autostart">Автозапуск после включения телефона</string>
+    <string name="autostart_need_bg">Нужна геолокация «Разрешить всегда», иначе Android не даст запуститься.</string>
 </resources>

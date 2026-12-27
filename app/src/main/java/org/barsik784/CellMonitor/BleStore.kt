@@ -93,7 +93,9 @@ class PassStore(
     private val devs = HashMap<String, Dev>()
     private val index = GroupIndex()
     private var dir: File? = null
-    private var ver = 0
+    @Volatile private var ver = 0
+    private var anchorCache: List<Triple<String, Double, Double>> = emptyList()
+    private var anchorVer = -1
     private var fileDirty = false
 
     // ───────── кластеры пиков
@@ -330,8 +332,15 @@ class PassStore(
 
     /** Все подтверждённые метки, включая спящие: адрес и положение. */
     @Synchronized
-    fun anchors(): List<Triple<String, Double, Double>> = devs.entries.mapNotNull { (addr, d) ->
-        active(d)?.let { Triple(addr, Edits.get(addr)?.lat ?: it.lat, Edits.get(addr)?.lon ?: it.lon) }
+    fun anchors(): List<Triple<String, Double, Double>> {
+        // перебираем все устройства только после изменений, а не на каждом такте скана
+        if (anchorVer != ver) {
+            anchorCache = devs.entries.mapNotNull { (addr, d) ->
+                active(d)?.let { Triple(addr, Edits.get(addr)?.lat ?: it.lat, Edits.get(addr)?.lon ?: it.lon) }
+            }
+            anchorVer = ver
+        }
+        return anchorCache
     }
 
     /** Якорь сбит: забываем его проезды, дальше он должен заслужить место заново. */
@@ -363,7 +372,7 @@ class PassStore(
     fun markers(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double, limit: Int): List<BlePoint> =
         index.query(minLat, maxLat, minLon, maxLon, limit).map { BlePoint(it.lat, it.lon, it.members.size) }
 
-    @Synchronized
+    /** Без замка: поток интерфейса не должен ждать, пока перебираются тысячи устройств. */
     fun version() = ver
 
     @Synchronized
