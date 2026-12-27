@@ -1,5 +1,8 @@
 package org.barsik784.CellMonitor
 
+import org.mapsforge.map.layer.cache.FileSystemTileCache
+import org.mapsforge.map.layer.cache.InMemoryTileCache
+import org.mapsforge.map.layer.cache.TwoLevelTileCache
 import android.content.Context
 import android.graphics.Bitmap as ABitmap
 import android.graphics.Canvas
@@ -266,10 +269,18 @@ class MapController(private val ctx: Context) {
         try {
             baseLayer?.let { view.layerManager.layers.remove(it) }
             tileCache?.destroy()
-            val cache = AndroidUtil.createTileCache(
-                ctx, "tiles${if (dark) "-dark" else ""}-${file.length()}-${file.lastModified()}",
-                view.model.displayModel.tileSize, 1f,
-                view.model.frameBufferModel.overdrawFactor, true
+            // в памяти только то, что нужно экрану, на диске до TILE_FILES плиток разных масштабов
+            val tileSize = view.model.displayModel.tileSize
+            val dir = File(
+                ctx.externalCacheDir ?: ctx.cacheDir,
+                "tiles${if (dark) "-dark" else ""}-${file.length()}-${file.lastModified()}"
+            )
+            dir.mkdirs()
+            val cache = TwoLevelTileCache(
+                InMemoryTileCache(
+                    AndroidUtil.getMinimumCacheSize(ctx, tileSize, view.model.frameBufferModel.overdrawFactor, 1f)
+                ),
+                FileSystemTileCache(TILE_FILES, dir, AndroidGraphicFactory.INSTANCE, true)
             )
             tileCache = cache
             val layer = TileRendererLayer(
@@ -567,7 +578,8 @@ class MapController(private val ctx: Context) {
 
     private companion object {
         const val CELL_MIN_ZOOM = 13     // вышки из базы рисуются с этого масштаба
-        const val CELL_LIMIT = 500
+        const val CELL_LIMIT = 2000
+        const val TILE_FILES = 1500
         const val MARKER_MIN_ZOOM = 15   // Wi-Fi/BLE метки рисуются с этого масштаба
         const val CIRCLE_MIN_ZOOM = 16   // радиусы рисуются с этого масштаба
         const val MARKER_LIMIT = 600

@@ -32,8 +32,13 @@ class CellDb private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "cells.db
     ): List<Pair<Double, Double>> {
         val out = ArrayList<Pair<Double, Double>>()
         val seen = HashSet<Long>()
+        // когда вышек слишком много, берём по одной с каждой клетки экрана: покрыт весь вид, а не первые N строк
+        val stepLat = ((maxLat - minLat) / 60).coerceAtLeast(0.0001)
+        val stepLon = ((maxLon - minLon) / 60).coerceAtLeast(0.0001)
         readableDatabase.rawQuery(
-            "SELECT lat, lon, mcc, net, area, cell FROM cells WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? LIMIT ${limit * 3}",
+            "SELECT lat, lon, mcc, net, area, cell FROM cells WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? " +
+                "GROUP BY CAST((lat - ($minLat)) / $stepLat AS INTEGER), CAST((lon - ($minLon)) / $stepLon AS INTEGER) " +
+                "LIMIT $limit",
             arrayOf(minLat.toString(), maxLat.toString(), minLon.toString(), maxLon.toString())
         ).use {
             while (it.moveToNext() && out.size < limit) {
