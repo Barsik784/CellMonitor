@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -217,7 +218,7 @@ fun spoofWarning(e: Estimate?, g: GpsFix?): String? {
 fun SearchPanel(
     cells: Int, ble: Int, wifi: Int, warning: String?,
     modifier: Modifier, near: () -> LatLong,
-    onResults: (List<MarkItem>) -> Unit, onPick: (MarkItem?) -> Unit
+    onStart: () -> Unit, onResults: (List<MarkItem>) -> Unit, onPick: (MarkItem?) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<List<MarkItem>>(emptyList()) }
@@ -268,7 +269,7 @@ fun SearchPanel(
                         value = query, singleLine = true,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onStart() },
                         onValueChange = {
                             if (it.isEmpty()) close() else {
                                 if (picked) onPick(null)

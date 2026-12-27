@@ -75,6 +75,9 @@ class MapController(private val ctx: Context) {
 
     private var area: BoundingBox? = null
     private var areaZoom = -1
+    /** Следить за своей позицией. Выключают: сдвиг или щипок карты, поиск, выбор метки. */
+    var follow = true
+
     private val searchLayers = ArrayList<Layer>()
 
     /** Все результаты поиска разом; пустой список убирает их с карты. */
@@ -109,6 +112,21 @@ class MapController(private val ctx: Context) {
     }
 
     init {
+        val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        // false: жест дальше обрабатывает сама карта
+        view.setOnTouchListener { _, e ->
+            if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                downX = e.x
+                downY = e.y
+            } else if (e.pointerCount > 1 || (e.actionMasked == android.view.MotionEvent.ACTION_MOVE &&
+                    kotlin.math.hypot(e.x - downX, e.y - downY) > slop)
+            ) {
+                follow = false
+            }
+            false
+        }
         org.mapsforge.core.util.Parameters.NUMBER_OF_THREADS =
             (Runtime.getRuntime().availableProcessors() - 1).coerceIn(2, 4)
         view.isClickable = true
@@ -419,20 +437,26 @@ class MapController(private val ctx: Context) {
         // 3. живые метки: двигаем на месте
         if (updateLive(a)) changed = true
 
-        if (!centered) {
-            val target = when {
-                a.est != null -> LatLong(a.est.lat, a.est.lon)
-                a.gps != null -> LatLong(a.gps.lat, a.gps.lon)
-                a.tracks.isNotEmpty() -> LatLong(a.tracks[0].lat, a.tracks[0].lon)
-                a.learning.isNotEmpty() -> LatLong(a.learning[0].lat, a.learning[0].lon)
-                else -> null
-            }
-            if (target != null) {
+        // карта следует за GPS, а без него за вычисленной позицией, пока пользователь не вмешался
+        val mine = when {
+            a.gps != null -> LatLong(a.gps.lat, a.gps.lon)
+            a.est != null -> LatLong(a.est.lat, a.est.lon)
+            else -> null
+        }
+        val target = mine ?: when {
+            centered -> null
+            a.tracks.isNotEmpty() -> LatLong(a.tracks[0].lat, a.tracks[0].lon)
+            a.learning.isNotEmpty() -> LatLong(a.learning[0].lat, a.learning[0].lon)
+            else -> null
+        }
+        if (follow && target != null) {
+            val now = view.model.mapViewPosition.center
+            if (!centered) view.setZoomLevel(14.toByte())
+            if (!centered || now.latitude != target.latitude || now.longitude != target.longitude) {
                 view.setCenter(target)
-                view.setZoomLevel(14.toByte())
-                centered = true
                 changed = true
             }
+            centered = true
         }
         if (changed) view.layerManager.redrawLayers()
     }
@@ -527,6 +551,7 @@ class MapController(private val ctx: Context) {
 
     /** Центрирует карту на точке (из истории) и отключает автоцентрирование. */
     fun focusOn(lat: Double, lon: Double) {
+        follow = false
         view.setCenter(LatLong(lat, lon))
         view.setZoomLevel(17.toByte())
         centered = true

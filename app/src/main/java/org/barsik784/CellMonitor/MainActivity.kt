@@ -357,7 +357,10 @@ fun MainScreen(onSetup: () -> Unit, onSettings: () -> Unit) {
 
     var selected by remember { mutableStateOf<LatLong?>(null) }
     DisposableEffect(controller) {
-        controller.onPick = { selected = it }
+        controller.onPick = {
+            selected = it
+            if (it != null) controller.follow = false
+        }
         onDispose { controller.onPick = null }
     }
 
@@ -411,6 +414,7 @@ fun MainScreen(onSetup: () -> Unit, onSettings: () -> Unit) {
             warning = spoofWarning(est, gps),
             modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(8.dp),
             near = { gps?.let { LatLong(it.lat, it.lon) } ?: controller.view.model.mapViewPosition.center },
+            onStart = { controller.follow = false },
             onResults = { list -> controller.showSearch(list.map { it.lat to it.lon }, opts.colors.focus) }
         ) { item ->
             selected = null
