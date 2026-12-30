@@ -199,7 +199,8 @@ fun Root() {
     }
 
     when (screen) {
-        "main" -> MainScreen(onSetup = { screen = "setup" }, onSettings = { screen = "menu" })
+        "main" -> MainScreen(onSetup = { screen = "setup" }, onSettings = { screen = "menu" }, onRemind = { screen = "remind" })
+        "remind" -> RemindScreen(onBack = { screen = "main" })
         "menu" -> MenuScreen(
             onBack = { screen = "main" },
             onSettings = { screen = "settings" },
@@ -293,7 +294,7 @@ fun SetupScreen(onDone: () -> Unit) {
 // ───────────────────────── главный экран ─────────────────────────
 
 @Composable
-fun MainScreen(onSetup: () -> Unit, onSettings: () -> Unit) {
+fun MainScreen(onSetup: () -> Unit, onSettings: () -> Unit, onRemind: () -> Unit) {
     val ctx = LocalContext.current
     val seen by AppState.seen.collectAsState()
     val total by AppState.totalVisible.collectAsState()
@@ -337,6 +338,11 @@ fun MainScreen(onSetup: () -> Unit, onSettings: () -> Unit) {
             controller.refreshIfMoved()
         }
     }
+
+    val recording by TrackRec.on.collectAsState()
+    val trackPath by TrackRec.path.collectAsState()
+    LaunchedEffect(Unit) { TrackRec.restore() }
+    LaunchedEffect(trackPath) { controller.showTrack(trackPath) }
 
     val focus by AppState.focus.collectAsState()
     var focusMark by remember { mutableStateOf<Pair<Double, Double>?>(null) }
@@ -447,11 +453,23 @@ fun MainScreen(onSetup: () -> Unit, onSettings: () -> Unit) {
                                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                                     val cell = Modifier.weight(1f)
                                     Count(tr(R.string.s_vsego), "$total/$allTotal", cell)
-                                    Count(tr(R.string.s_s_id), "${seen.count { it.obs.complete }}/$allWithId", cell)
-                                    Count(tr(R.string.s_bez_id), "${seen.count { !it.obs.complete }}/${(allTotal - allWithId).coerceAtLeast(0)}", cell)
-                                    Count(tr(R.string.s_neizv), "${seen.count { it.obs.complete && (it.known == null || it.fromLocal) }}/$allUnknown", cell)
                                     Count(tr(R.string.s_v_baze), "$rows", cell)
                                     Count(tr(R.string.s_zapis), "$local", cell)
+                                }
+                            }
+                            item {
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Button(
+                                        onClick = {
+                                            if (recording) TrackRec.stop()
+                                            else { TrackRec.start(); request(false, true, false) }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text(tr(if (recording) R.string.track_stop else R.string.track_start)) }
+                                    OutlinedButton(
+                                        onClick = { request(false, true, false); onRemind() },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text(tr(R.string.remind)) }
                                 }
                             }
                             item { SectionHeader(tr(R.string.s_vyshki), seen.size, openCells) { openCells = !openCells } }
@@ -495,7 +513,7 @@ fun MainScreen(onSetup: () -> Unit, onSettings: () -> Unit) {
                     if (searchOn) Prefs.setSearch(false) else request(true, false, false)
                 }
                 IconButtonBox("gps", "GPS", gpsOn, !perm, Modifier) {
-                    if (gpsOn) Prefs.setGps(false) else request(false, true, false)
+                    if (gpsOn) { Prefs.setGps(false); TrackRec.stop() } else request(false, true, false)
                 }
                 IconButtonBox("edit", tr(R.string.s_korrektirovka), correctOn, !(searchOn && gpsOn), Modifier) {
                     if (correctOn) Prefs.setCorrect(false) else request(true, true, true)
@@ -507,7 +525,7 @@ fun MainScreen(onSetup: () -> Unit, onSettings: () -> Unit) {
 }
 
 @Composable
-private fun rememberMapOptions(): MapOptions {
+fun rememberMapOptions(): MapOptions {
     val cm by AppState.cellMap.collectAsState()
     val cs by AppState.cellSize.collectAsState()
     val csh by AppState.cellShape.collectAsState()

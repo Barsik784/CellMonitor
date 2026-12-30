@@ -29,6 +29,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,6 +62,7 @@ fun ExportScreen(onBack: () -> Unit) {
     var format by remember { mutableStateOf(ExportFormat.CSV) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var warn by remember { mutableStateOf(false) }
 
     val rows by AppState.dbRows.collectAsState()
     // пункт про CSV показываем, только если база импортирована
@@ -116,16 +138,82 @@ fun ExportScreen(onBack: () -> Unit) {
             }
         }
 
-        Text(
-            tr(R.string.s_neskolko_naborov_sohranyayutsya_odnim),
-            style = MaterialTheme.typography.bodySmall
-        )
         Button(
-            onClick = { status = ""; save.launch(Export.fileName(chosen, format)) },
+            onClick = { status = ""; warn = true },
             enabled = chosen.isNotEmpty() && !busy,
             modifier = Modifier.fillMaxWidth()
         ) { Text(tr(R.string.s_sohranit_v_fayl)) }
         if (status.isNotEmpty()) Text(status)
         Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text(tr(R.string.s_nazad)) }
+        Text(tr(R.string.export_note), style = MaterialTheme.typography.bodySmall)
+    }
+
+    if (warn) ExportWarning(
+        onAccept = { warn = false; save.launch(Export.fileName(chosen, format)) },
+        onCancel = { warn = false }
+    )
+}
+
+/** Предупреждение перед экспортом: «Продолжить» доступно только после прокрутки текста до конца. */
+@Composable
+private fun ExportWarning(onAccept: () -> Unit, onCancel: () -> Unit) {
+    val scroll = rememberScrollState()
+    var read by remember { mutableStateOf(false) }
+    // maxValue равен Int.MAX_VALUE, пока текст не измерен
+    LaunchedEffect(scroll) {
+        snapshotFlow { scroll.maxValue != Int.MAX_VALUE && scroll.value >= scroll.maxValue - 8 }
+            .collect { if (it) read = true }
+    }
+    // мигание около 1 раза в секунду: частые вспышки вредны для глаз
+    val blink by rememberInfiniteTransition(label = "warn").animateFloat(
+        initialValue = 1f,
+        targetValue = 0.15f,
+        animationSpec = infiniteRepeatable(tween(500), RepeatMode.Reverse),
+        label = "alpha"
+    )
+    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
+
+    Dialog(onDismissRequest = onCancel) {
+        Surface(shape = RoundedCornerShape(16.dp), tonalElevation = 6.dp) {
+            Column(
+                Modifier.heightIn(max = maxHeight).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Canvas(Modifier.size(64.dp).alpha(blink)) {
+                    val w = size.width
+                    val h = size.height
+                    val triangle = Path().apply {
+                        moveTo(w / 2, h * 0.04f)
+                        lineTo(w * 0.98f, h * 0.92f)
+                        lineTo(w * 0.02f, h * 0.92f)
+                        close()
+                    }
+                    drawPath(triangle, Color(0xFFFFC107))
+                    drawLine(Color.Black, Offset(w / 2, h * 0.34f), Offset(w / 2, h * 0.64f), w * 0.1f, StrokeCap.Round)
+                    drawCircle(Color.Black, w * 0.06f, Offset(w / 2, h * 0.79f))
+                }
+                Text(
+                    tr(R.string.warn_title),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Card(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                    Text(
+                        tr(R.string.warn_law),
+                        Modifier.verticalScroll(scroll).padding(12.dp),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                if (!read) Text(tr(R.string.warn_scroll), style = MaterialTheme.typography.bodySmall)
+                Button(onClick = onAccept, enabled = read, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr(R.string.warn_accept))
+                }
+                TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr(R.string.warn_cancel))
+                }
+            }
+        }
     }
 }

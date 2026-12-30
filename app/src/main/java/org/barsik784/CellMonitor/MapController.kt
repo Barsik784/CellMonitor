@@ -96,6 +96,41 @@ class MapController(private val ctx: Context) {
         view.layerManager.redrawLayers()
     }
 
+    var onTapPoint: ((LatLong) -> Unit)? = null
+    private val pickLayers = ArrayList<Layer>()
+    private var trackLine: Layer? = null
+
+    /** Экран напоминания: только пользователь, выбранная точка и радиус. */
+    fun showPick(user: LatLong?, userColor: Int, target: LatLong?, radius: Int) {
+        val layers = view.layerManager.layers
+        for (l in pickLayers) layers.remove(l)
+        pickLayers.clear()
+        if (target != null) {
+            if (radius > 0) pickLayers.add(circle(target, radius.toFloat(), 0xE53935, 40, 200))
+            pickLayers.add(Marker(target, special(0xE53935, MarkKind.SEARCH), 0, 0))
+        }
+        if (user != null) pickLayers.add(Marker(user, special(userColor, MarkKind.GPS), 0, 0))
+        for (l in pickLayers) layers.add(l)
+        view.layerManager.redrawLayers()
+    }
+
+    /** Линия записываемого трека. */
+    fun showTrack(points: List<Pair<Double, Double>>) {
+        trackLine?.let { view.layerManager.layers.remove(it) }
+        trackLine = null
+        if (points.size > 1) {
+            val paint = AndroidGraphicFactory.INSTANCE.createPaint()
+            paint.color = 0xFFE53935.toInt()
+            paint.strokeWidth = 4f * density.toFloat()
+            paint.setStyle(org.mapsforge.core.graphics.Style.STROKE)
+            val line = org.mapsforge.map.layer.overlay.Polyline(paint, AndroidGraphicFactory.INSTANCE)
+            line.latLongs.addAll(points.map { LatLong(it.first, it.second) })
+            view.layerManager.layers.add(line)
+            trackLine = line
+        }
+        view.layerManager.redrawLayers()
+    }
+
     private val tapLayer = object : Layer() {
         override fun draw(boundingBox: BoundingBox?, zoomLevel: Byte, canvas: org.mapsforge.core.graphics.Canvas?, topLeftPoint: org.mapsforge.core.model.Point?) {}
 
@@ -109,7 +144,10 @@ class MapController(private val ctx: Context) {
                 val d = projection.toPixels(layer.latLong)?.distance(tap) ?: continue
                 if (d < bestD) { bestD = d; best = layer.latLong }
             }
-            view.post { onPick?.invoke(best) }
+            view.post {
+                onTapPoint?.invoke(tapLatLong!!)
+                onPick?.invoke(best)
+            }
             return true
         }
     }

@@ -18,6 +18,7 @@ enum class ExportSet(val file: String, val group: String, val title: String, val
     CELL_ALL("cells_all", "Cell", tr(R.string.exp_all), true),
     CELL_READY("cells_ready", "Cell", tr(R.string.exp_ready), true),
     CELL_DB("cells_csv", "Cell", tr(R.string.exp_csv), true),
+    TRACKS("tracks", "", tr(R.string.exp_tracks), true),
     STATS("stats", "", tr(R.string.s_statistika_po_chasam), false)
 }
 
@@ -53,6 +54,10 @@ object Export {
         ExportSet.WIFI_MAP -> points(WifiStore.snapshot())
         ExportSet.BLE_LOG -> log(BleLog.snapshot(BleStore, Int.MAX_VALUE))
         ExportSet.WIFI_LOG -> log(WifiLog.snapshot(WifiStore, Int.MAX_VALUE))
+        ExportSet.TRACKS -> Table(
+            listOf("name", "time", "lat", "lon", "accuracy_m"),
+            TrackRec.all().map { (n, f) -> listOf(n, date(f.time), f.lat, f.lon, f.acc) }
+        )
         ExportSet.STATS -> Table(
             listOf("hour", "new_cells", "new_wifi", "new_ble", "meters"),
             Stats.rows().map { (ms, v) -> listOf(date(ms), v[0], v[1], v[2], v[3]) }

@@ -75,6 +75,8 @@ class ScanService : Service() {
             AppState.gps.value = fix
             GpsTrail.add(fix)
             Stats.onFix(fix)
+            TrackRec.add(fix)
+            Reminder.check(this@ScanService, fix)
         }
 
         override fun onProviderEnabled(provider: String) {}
@@ -98,6 +100,7 @@ class ScanService : Service() {
 
         if (!started) {
             started = true
+            TrackRec.restore()
             AppState.scanning.value = true
 
             // выключили обе кнопки: сервис останавливается сам
